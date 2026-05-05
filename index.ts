@@ -2277,7 +2277,10 @@ const memoryLanceDBProPlugin = {
     // ========================================================================
     if (typeof api.registerMemoryRuntime === "function") {
       api.registerMemoryRuntime({
-        async getMemorySearchManager(_params: any) {
+        async getMemorySearchManager(params: any) {
+          const resolvedAgentId = resolveHookAgentId(params?.agentId, undefined);
+          const scopeFilter = scopeManager.getAccessibleScopes(resolvedAgentId);
+          
           return {
             manager: {
               status: () => ({
@@ -2288,6 +2291,29 @@ const memoryLanceDBProPlugin = {
               }),
               probeEmbeddingAvailability: async () => ({ ...embedHealth }),
               probeVectorAvailability: async () => retrievalHealth,
+              search: async (query: string, options?: { maxResults?: number }) => {
+                const limit = Math.max(1, Math.min(options?.maxResults ?? 10, 50));
+                try {
+                  const results = await retrieveWithRetry({
+                    query,
+                    limit,
+                    scopeFilter,
+                    source: "manual",
+                  });
+                  
+                  return results.map((result) => ({
+                    path: `memory://${result.entry.scope}/${result.entry.id}`,
+                    score: result.score,
+                    snippet: result.entry.text.slice(0, 200),
+                    startLine: 1,
+                    endLine: 1,
+                    source: result.entry.scope,
+                  }));
+                } catch (err) {
+                  api.logger.warn(`memory-lancedb-pro: search failed: ${String(err)}`);
+                  return [];
+                }
+              },
             },
           };
         },
